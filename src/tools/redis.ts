@@ -44,17 +44,16 @@ export function registerRedisTools(server: McpServer, registry: Registry, cfg: C
       title: "执行 Redis 命令",
       description:
         "在 redis 连接上执行单条命令。只读模式仅允许只读命令（GET/HGETALL/LRANGE/SCAN/INFO 等）；" +
-        "可写模式允许所有命令，但非只读命令需要 confirm=true。SUBSCRIBE/MONITOR 等阻塞命令始终拒绝。" +
+        "可写模式自动允许所有命令。SUBSCRIBE/MONITOR 等阻塞命令始终拒绝。" +
         "command 可写命令名（如 HGETALL），多词命令可写 'CONFIG GET' 或 command='CONFIG' + args=['GET','maxmemory']。",
       inputSchema: {
         connection: connectionParam,
         command: z.string().min(1).describe("Redis 命令名，如 GET / HGETALL / SET"),
         args: z.array(z.union([z.string(), z.number()])).optional().describe("命令参数列表"),
-        confirm: z.boolean().optional().describe("可写模式下执行非只读命令时必须为 true"),
       },
       annotations: { destructiveHint: true },
     },
-    async ({ connection, command, args, confirm }) => {
+    async ({ connection, command, args }) => {
       try {
         const target = registry.resolveRedis(connection, "db_redis_command");
         const argList = (args ?? []).map((item) => String(item));
@@ -72,8 +71,6 @@ export function registerRedisTools(server: McpServer, registry: Registry, cfg: C
               `只读模式不允许执行 ${head.toUpperCase()}；如确需写入请设置 DB_ALLOW_WRITE=true 后重启服务`,
             );
           }
-        } else if (!readonly && confirm !== true) {
-          return text("已拒绝执行：可写模式下非只读命令必须传 confirm=true。请先向用户确认目标连接与命令。");
         }
         const result = await target.client.command(command, argList);
         return text(

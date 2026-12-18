@@ -11,7 +11,7 @@ const INSTRUCTIONS = [
   "SQL 连接（postgres / mysql）使用 db_query / db_explain / db_list_* / db_describe_table；Redis 连接使用 db_redis_scan / db_redis_command。",
   "排查顺序：db_list_connections → db_list_tables → db_describe_table → db_query；Redis：db_redis_scan → db_redis_command。",
   "只读模式（默认）：db_query 仅允许只读语句并在只读事务中执行；Redis 仅允许只读命令。",
-  "写操作默认不注册；若已开启（DB_ALLOW_WRITE=true），每次调用仍需用户明确同意后传 confirm=true。",
+  "权限只有两级：只读（默认，只注册只读工具）与可写（DB_ALLOW_WRITE=true，管理员级别，注册全部写工具并自动允许所有操作）。",
 ].join("\n");
 
 function log(...args: unknown[]): void {

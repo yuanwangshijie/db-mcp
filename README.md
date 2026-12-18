@@ -106,7 +106,7 @@ npx -y @yuanwangshijie/db-mcp doctor
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DB_ALLOW_WRITE` | `false` | 只读 / 可写开关；开启后注册写工具并允许写操作，每次写调用仍需 `confirm=true` |
+| `DB_ALLOW_WRITE` | `false` | 只读 / 可写开关；开启后注册写工具并自动允许全部写操作 |
 | `DB_MAX_ROWS` | `100` | 查询默认行数上限，范围 1 ~ 10000；每次调用可用 `maxRows` 覆盖 |
 | `DB_MAX_OUTPUT_BYTES` | `65536` | 单次输出字节上限，超出截断 |
 
@@ -162,9 +162,9 @@ npx -y @yuanwangshijie/db-mcp doctor
 | `db_list_tables` | `connection` | 可选 `schema`/`pattern`，返回表/视图及行数估算 |
 | `db_describe_table` | `connection`, `table` | 列、主键、索引、外键；可选 `schema` |
 | `db_redis_scan` | `connection` | `SCAN` 分页遍历键；可选 `match`/`type`/`cursor`/`count` |
-| `db_redis_command` | `connection`, `command` | 单条 Redis 命令；只读模式按白名单限制，可写模式非只读命令需 `confirm=true` |
+| `db_redis_command` | `connection`, `command` | 单条 Redis 命令；只读模式按白名单限制，可写模式自动允许全部命令 |
 
-### 写操作（`DB_ALLOW_WRITE=true` 时追加，均需 `confirm=true`）
+### 写操作（`DB_ALLOW_WRITE=true` 时追加，自动允许）
 
 | 工具 | 必填参数 | 说明 |
 |---|---|---|
@@ -175,6 +175,6 @@ npx -y @yuanwangshijie/db-mcp doctor
 ## 说明
 
 - 只读模式：写工具不注册；`db_query` 关键字校验 + 数据库只读事务（pg `BEGIN READ ONLY` / mysql `START TRANSACTION READ ONLY`）；Redis 仅允许只读白名单命令（`PING` `GET` `HGETALL` `LRANGE` `SCAN` `INFO` `KEYS` `CONFIG GET` 等）。
-- 可写模式：注册写工具并放开 SQL / Redis 全部能力（`SUBSCRIBE` `MONITOR` 等阻塞命令始终拒绝），每次写调用仍需用户确认后传 `confirm=true`。
+- 可写模式：管理员级别，注册写工具并放开 SQL / Redis 全部能力（`SUBSCRIBE` `MONITOR` 等阻塞命令始终拒绝），自动允许所有写操作。
 - `params` 透传驱动占位符（pg `$1`、mysql `?`），不做 SQL 拼接。
 - 不要把真实的 `mcp.json` / 环境变量配置提交到 git 或发到聊天里；优先给数据库单独建只读账号，确实需要写权限时再配置可写账号；生产库建议只读排查。
