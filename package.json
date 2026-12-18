@@ -1,0 +1,60 @@
+{
+  "name": "@yuanwangshijie/db-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Databases：一个进程接入多个 PostgreSQL / MySQL / Redis 连接，只读查询、写操作与元数据查看",
+  "type": "module",
+  "bin": {
+    "db-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run build",
+    "doctor": "node dist/index.js doctor",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "ioredis": "^5.4.2",
+    "mysql2": "^3.11.5",
+    "pg": "^8.13.1",
+    "pg-cursor": "^2.15.0",
+    "ssh2": "^1.15.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "@types/pg-cursor": "^2.7.2",
+    "@types/ssh2": "^1.15.0",
+    "typescript": "^5.7.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "database",
+    "postgres",
+    "mysql",
+    "redis",
+    "ai"
+  ],
+  "license": "MIT",
+  "author": "yuanwangshijie",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuanwangshijie/db-mcp.git"
+  },
+  "homepage": "https://github.com/yuanwangshijie/db-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/yuanwangshijie/db-mcp/issues"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
