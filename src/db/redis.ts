@@ -5,6 +5,8 @@ import { normalizeValue } from "../util.js";
 import type { BatchResult, ProbeResult, RedisClient, ScanResult } from "./types.js";
 
 const READONLY_COMMANDS = new Set([
+  "PING",
+  "ECHO",
   "GET",
   "MGET",
   "STRLEN",

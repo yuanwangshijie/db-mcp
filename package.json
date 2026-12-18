@@ -1,6 +1,6 @@
 {
   "name": "@yuanwangshijie/db-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for Databases：一个进程接入多个 PostgreSQL / MySQL / Redis 连接，只读查询、写操作与元数据查看",
   "type": "module",
   "bin": {

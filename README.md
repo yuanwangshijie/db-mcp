@@ -174,7 +174,7 @@ npx -y @yuanwangshijie/db-mcp doctor
 
 ## 说明
 
-- 只读模式：写工具不注册；`db_query` 关键字校验 + 数据库只读事务（pg `BEGIN READ ONLY` / mysql `START TRANSACTION READ ONLY`）；Redis 仅允许只读白名单命令（`GET` `HGETALL` `LRANGE` `SCAN` `INFO` `KEYS` `CONFIG GET` 等）。
+- 只读模式：写工具不注册；`db_query` 关键字校验 + 数据库只读事务（pg `BEGIN READ ONLY` / mysql `START TRANSACTION READ ONLY`）；Redis 仅允许只读白名单命令（`PING` `GET` `HGETALL` `LRANGE` `SCAN` `INFO` `KEYS` `CONFIG GET` 等）。
 - 可写模式：注册写工具并放开 SQL / Redis 全部能力（`SUBSCRIBE` `MONITOR` 等阻塞命令始终拒绝），每次写调用仍需用户确认后传 `confirm=true`。
 - `params` 透传驱动占位符（pg `$1`、mysql `?`），不做 SQL 拼接。
 - 不要把真实的 `mcp.json` / 环境变量配置提交到 git 或发到聊天里；优先给数据库单独建只读账号，确实需要写权限时再配置可写账号；生产库建议只读排查。
