@@ -1,4 +1,7 @@
 import process from "node:process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export type DbType = "postgres" | "mysql" | "redis";
 
@@ -23,6 +26,7 @@ export type ConnectionEntry = {
   schema?: string;
   redisDb: number;
   ssl: boolean;
+  sslCa?: string;
   charset: string;
   timeoutMs: number;
   poolMax: number;
@@ -134,6 +138,7 @@ type ParsedUrl = {
   database?: string;
   redisDb?: number;
   ssl?: boolean;
+  sslCaPath?: string;
   charset?: string;
   schema?: string;
   timeoutMs?: number;
@@ -144,7 +149,7 @@ function parseDbUrl(name: string, raw: string): ParsedUrl {
   try {
     url = new URL(raw);
   } catch {
-    throw new Error(`数据库连接 "${name}" 的 URL 格式无效：${raw}`);
+    throw new Error(`数据库连接 "${name}" 的 URL 格式无效`);
   }
   const protocol = url.protocol.toLowerCase();
   let type: DbType;
@@ -194,6 +199,8 @@ function parseDbUrl(name: string, raw: string): ParsedUrl {
     else if (["require", "verify-ca", "verify-full", "prefer", "allow"].includes(scheme)) parsed.ssl = true;
     else throw new Error(`数据库连接 "${name}" 的 sslmode 不支持：${scheme}`);
   }
+  const sslCaPath = url.searchParams.get("sslrootcert");
+  if (sslCaPath) parsed.sslCaPath = sslCaPath;
   const charset = url.searchParams.get("charset");
   if (charset) parsed.charset = charset;
   const schema = url.searchParams.get("schema");
@@ -255,6 +262,15 @@ function buildFromUrl(name: string, rawUrl: string, get: (suffix: string) => str
   const redisDb = Math.max(0, Math.floor(Number(redisDbRaw ?? 0) || 0));
   const sslEnv = toBool(get("SSL"));
   const ssl = sslEnv ?? parsed.ssl ?? false;
+  let sslCa: string | undefined;
+  if (parsed.sslCaPath && parsed.sslCaPath !== "system") {
+    const caPath = parsed.sslCaPath.startsWith("~/") ? join(homedir(), parsed.sslCaPath.slice(2)) : parsed.sslCaPath;
+    try {
+      sslCa = readFileSync(caPath, "utf8");
+    } catch {
+      throw new Error(`数据库连接 "${name}" 的 CA 证书无法读取：${caPath}`);
+    }
+  }
   const charset = get("CHARSET") ?? parsed.charset ?? "utf8mb4";
   const timeoutRaw = get("TIMEOUT_MS") ?? (parsed.timeoutMs !== undefined ? String(parsed.timeoutMs) : undefined);
   const timeoutMs = parseTimeout(name, timeoutRaw);
@@ -275,6 +291,7 @@ function buildFromUrl(name: string, rawUrl: string, get: (suffix: string) => str
     schema,
     redisDb,
     ssl,
+    sslCa,
     charset,
     timeoutMs,
     poolMax,

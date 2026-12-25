@@ -45,6 +45,7 @@ export class MysqlClient implements SqlClient {
   readonly name: string;
   private pool?: mysql.Pool;
   private creating?: Promise<mysql.Pool>;
+  private address?: { host: string; port: number };
   private endpoint: Endpoint;
   private readonly cfg: Config;
   private readonly entry: ConnectionEntry;
@@ -61,13 +62,14 @@ export class MysqlClient implements SqlClient {
     if (this.creating) return this.creating;
     const promise = (async () => {
       const addr = await this.endpoint.address();
+      this.address = addr;
       const pool = mysql.createPool({
         host: addr.host,
         port: addr.port,
         user: this.entry.username,
         password: this.entry.password,
         database: this.entry.database,
-        ssl: this.entry.ssl ? { rejectUnauthorized: false } : undefined,
+        ssl: this.entry.ssl ? { rejectUnauthorized: true, ca: this.entry.sslCa } : undefined,
         charset: this.entry.charset,
         connectionLimit: this.entry.poolMax,
         connectTimeout: this.entry.timeoutMs,
@@ -83,6 +85,54 @@ export class MysqlClient implements SqlClient {
     } finally {
       if (this.creating === promise) this.creating = undefined;
     }
+  }
+
+  private async killQuery(threadId: number): Promise<void> {
+    const addr = this.address;
+    if (!addr) return;
+    const control = await mysql.createConnection({
+      host: addr.host,
+      port: addr.port,
+      user: this.entry.username,
+      password: this.entry.password,
+      database: this.entry.database,
+      ssl: this.entry.ssl ? { rejectUnauthorized: true, ca: this.entry.sslCa } : undefined,
+      charset: this.entry.charset,
+      connectTimeout: this.entry.timeoutMs,
+    });
+    try {
+      await control.query(`KILL QUERY ${Math.floor(threadId)}`);
+    } finally {
+      await control.end().catch(() => undefined);
+    }
+  }
+
+  private runWithTimeout<T>(conn: mysql.PoolConnection, timeoutMs: number, run: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const threadId = conn.threadId;
+        conn.destroy();
+        void this.killQuery(threadId).catch(() => undefined);
+        reject(new Error(`MySQL 执行超过 ${timeoutMs}ms，已终止查询`));
+      }, timeoutMs);
+      run().then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
   }
 
   async probe(): Promise<ProbeResult> {
@@ -178,26 +228,34 @@ export class MysqlClient implements SqlClient {
     }
   }
 
-  async execute(sql: string, params?: unknown[], maxRows = this.cfg.maxRows): Promise<ExecuteResult> {
+  async execute(
+    sql: string,
+    params?: unknown[],
+    maxRows = this.cfg.maxRows,
+    timeoutMs = this.entry.timeoutMs,
+  ): Promise<ExecuteResult> {
     const pool = await this.getPool();
     const conn = await pool.getConnection();
     try {
+      const timeout = Math.max(1, Math.floor(timeoutMs));
+      await conn.query(`SET SESSION MAX_EXECUTION_TIME = ${timeout}`);
+      await conn.query(`SET SESSION innodb_lock_wait_timeout = ${Math.max(1, Math.ceil(timeout / 1000))}`);
       const hasParams = Boolean(params && params.length > 0);
       const count = splitSqlStatements(sql).length;
       if (hasParams) {
         if (count > 1) throw new Error("带 params 参数时只支持单条 SQL 语句");
-        const [raw] = await conn.query(sql, params);
+        const [raw] = await this.runWithTimeout(conn, timeout, () => conn.query(sql, params));
         return { results: [mapMysqlResult(raw, 0, maxRows)] };
       }
       if (count > 1) {
-        const [raw] = await conn.query(sql);
+        const [raw] = await this.runWithTimeout(conn, timeout, () => conn.query(sql));
         const list = Array.isArray(raw) ? raw : [raw];
         return { results: list.map((item, index) => mapMysqlResult(item, index, maxRows)) };
       }
-      const [raw] = await conn.query(sql);
+      const [raw] = await this.runWithTimeout(conn, timeout, () => conn.query(sql));
       return { results: [mapMysqlResult(raw, 0, maxRows)] };
     } finally {
-      conn.release();
+      if (!(conn as any).destroyed) conn.release();
     }
   }
 
@@ -206,18 +264,16 @@ export class MysqlClient implements SqlClient {
     const conn = await pool.getConnection();
     const started = Date.now();
     const results: StatementResult[] = [];
+    const effectiveTimeout = Math.max(1, Math.floor(timeoutMs ?? this.entry.timeoutMs));
     try {
-      if (timeoutMs) {
-        try {
-          await conn.query(`SET SESSION MAX_EXECUTION_TIME = ${Math.max(1, Math.floor(timeoutMs))}`);
-        } catch {
-          // ignore
-        }
-      }
+      await conn.query(`SET SESSION MAX_EXECUTION_TIME = ${effectiveTimeout}`);
+      await conn.query(`SET SESSION innodb_lock_wait_timeout = ${Math.max(1, Math.ceil(effectiveTimeout / 1000))}`);
       await conn.beginTransaction();
       for (let i = 0; i < statements.length; i++) {
         const stmt = statements[i];
-        const [raw] = await conn.query(stmt.sql, stmt.params && stmt.params.length > 0 ? stmt.params : undefined);
+        const [raw] = await this.runWithTimeout(conn, effectiveTimeout, () =>
+          conn.query(stmt.sql, stmt.params && stmt.params.length > 0 ? stmt.params : undefined),
+        );
         results.push(mapMysqlResult(raw, i, this.cfg.maxRows));
       }
       await conn.commit();
@@ -231,7 +287,7 @@ export class MysqlClient implements SqlClient {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`事务已回滚（第 ${results.length + 1} 条语句执行失败）：${message}`);
     } finally {
-      conn.release();
+      if (!(conn as any).destroyed) conn.release();
     }
   }
 

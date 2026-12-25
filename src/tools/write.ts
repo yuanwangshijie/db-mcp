@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Config } from "../config.js";
-import { isBlockedRedisCommand } from "../db/redis.js";
+import { isBlockedRedisCommand, isDangerousRedisReadCommand } from "../db/redis.js";
 import type { Registry } from "../registry.js";
 import { errorMessage, fitJson, guardWrite, text } from "../util.js";
 import { connectionParam } from "./read.js";
@@ -23,14 +23,15 @@ export function registerWriteTools(server: McpServer, registry: Registry, cfg: C
         connection: connectionParam,
         sql: z.string().min(1).describe("要执行的 SQL 语句，多条语句用分号分隔（仅无 params 时支持多语句）"),
         params: paramsParam,
+        timeoutMs: z.number().int().min(1000).max(3600000).optional().describe("执行超时毫秒数；默认使用连接配置"),
       },
       annotations: { destructiveHint: true },
     },
-    async ({ connection, sql, params }) => {
+    async ({ connection, sql, params, timeoutMs }) => {
       try {
         guardWrite(cfg, "db_execute");
         const target = registry.resolveSql(connection, "db_execute");
-        const result = await target.client.execute(sql, params, cfg.maxRows);
+        const result = await target.client.execute(sql, params, cfg.maxRows, timeoutMs);
         return text(
           fitJson({ connection: target.connection, executed: true, ...result }, cfg.maxOutputBytes),
         );
@@ -59,7 +60,7 @@ export function registerWriteTools(server: McpServer, registry: Registry, cfg: C
           .min(1)
           .max(200)
           .describe("按顺序执行的语句列表（每条应为单条语句）"),
-        timeoutMs: z.number().int().min(1000).max(600000).optional().describe("单条语句超时毫秒数"),
+        timeoutMs: z.number().int().min(1000).max(3600000).optional().describe("单条语句超时毫秒数；默认使用连接配置"),
       },
       annotations: { destructiveHint: true },
     },
@@ -91,15 +92,21 @@ export function registerWriteTools(server: McpServer, registry: Registry, cfg: C
           .min(1)
           .max(500)
           .describe("命令列表，如 [[\"SET\",\"k\",\"v\"],[\"EXPIRE\",\"k\",\"60\"]]"),
+        allowDangerous: z.boolean().optional().describe("显式允许批处理中的 KEYS、HGETALL 或大范围读取"),
       },
       annotations: { destructiveHint: true },
     },
-    async ({ connection, commands }) => {
+    async ({ connection, commands, allowDangerous }) => {
       try {
         guardWrite(cfg, "db_redis_batch");
         for (const parts of commands) {
           if (isBlockedRedisCommand(parts[0] ?? "")) {
             return text(`命令 ${String(parts[0]).toUpperCase()} 会阻塞连接或持续推送数据，已禁止执行`);
+          }
+          if (isDangerousRedisReadCommand(parts[0] ?? "", parts.slice(1)) && allowDangerous !== true) {
+            return text(
+              `命令 ${String(parts[0]).toUpperCase()} 可能阻塞 Redis 或返回大量数据；确认执行时传 allowDangerous=true`,
+            );
           }
         }
         const target = registry.resolveRedis(connection, "db_redis_batch");

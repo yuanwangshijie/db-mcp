@@ -99,6 +99,38 @@ export function isBlockedRedisCommand(command: string): boolean {
   return BLOCKED_COMMANDS.has(command.toUpperCase());
 }
 
+export function isDangerousRedisReadCommand(command: string, args: string[]): boolean {
+  const cmd = command.toUpperCase();
+  if (cmd === "KEYS") return true;
+  if (["HGETALL", "HKEYS", "HVALS", "SMEMBERS", "SINTER", "SUNION", "SDIFF", "DUMP", "LCS"].includes(cmd)) {
+    return true;
+  }
+  if (cmd === "MGET") return args.length > 1000;
+  if (cmd === "HMGET" || cmd === "SMISMEMBER") return Math.max(0, args.length - 1) > 1000;
+  if (cmd === "XRANGE" || cmd === "XREVRANGE") {
+    const countAt = args.findIndex((item) => item.toUpperCase() === "COUNT");
+    const count = countAt >= 0 ? Number(args[countAt + 1]) : undefined;
+    return count === undefined || !Number.isFinite(count) || count > 1000;
+  }
+  if (["SCAN", "SSCAN", "HSCAN", "ZSCAN"].includes(cmd)) {
+    const countAt = args.findIndex((item) => item.toUpperCase() === "COUNT");
+    const count = countAt >= 0 ? Number(args[countAt + 1]) : undefined;
+    return count !== undefined && (!Number.isFinite(count) || count > 1000);
+  }
+  if (["LRANGE", "GETRANGE", "ZRANGE", "ZREVRANGE", "ZRANGEBYSCORE", "ZREVRANGEBYSCORE", "ZRANGEBYLEX", "ZREVRANGEBYLEX"].includes(cmd)) {
+    if (cmd.startsWith("ZRANGEBY") || cmd.startsWith("ZREVRANGEBY")) {
+      const limitAt = args.findIndex((item) => item.toUpperCase() === "LIMIT");
+      const count = limitAt >= 0 ? Number(args[limitAt + 2]) : undefined;
+      return count === undefined || !Number.isFinite(count) || count > 1000;
+    }
+    const start = Number(args[1]);
+    const stop = Number(args[2]);
+    if (!Number.isInteger(start) || !Number.isInteger(stop)) return true;
+    return start < 0 || stop < 0 || stop < start || stop - start + 1 > 1000;
+  }
+  return false;
+}
+
 export class RedisConnection implements RedisClient {
   readonly kind = "redis" as const;
   readonly type = "redis" as const;
@@ -134,7 +166,7 @@ export class RedisConnection implements RedisClient {
         port: addr.port,
         password: this.entry.password || undefined,
         db: this.entry.redisDb,
-        tls: this.entry.ssl ? {} : undefined,
+        tls: this.entry.ssl ? { rejectUnauthorized: true, ca: this.entry.sslCa } : undefined,
         lazyConnect: true,
         connectTimeout: this.entry.timeoutMs,
         commandTimeout: this.entry.timeoutMs,

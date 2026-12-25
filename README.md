@@ -131,9 +131,9 @@ npx -y @yuanwangshijie/db-mcp doctor
 | `DB_<名称>_DATABASE` | pg/mysql 是 | 库名 |
 | `DB_<名称>_SCHEMA` | 否 | Postgres 默认 schema，默认 `public` |
 | `DB_<名称>_REDIS_DB` | 否 | Redis 库号，默认 `0` |
-| `DB_<名称>_SSL` | 否 | `true` 开启 TLS（不校验证书） |
+| `DB_<名称>_SSL` | 否 | `true` 开启 TLS 并校验证书；自签证书可在 URL 中传 `sslrootcert=证书路径` |
 | `DB_<名称>_CHARSET` | 否 | MySQL 字符集，默认 `utf8mb4` |
-| `DB_<名称>_TIMEOUT_MS` | 否 | 连接/查询超时，默认 `15000` |
+| `DB_<名称>_TIMEOUT_MS` | 否 | 连接、查询、写操作和事务默认超时，默认 `15000` |
 | `DB_<名称>_POOL_MAX` | 否 | pg/mysql 连接池上限，默认 `10` |
 
 ### SSH 隧道（可选，附加在任意连接上）
@@ -145,7 +145,7 @@ npx -y @yuanwangshijie/db-mcp doctor
 | `DB_<名称>_SSH_USERNAME` | 默认 `root` |
 | `DB_<名称>_SSH_PASSWORD` / `_SSH_PRIVATE_KEY` | 二选一；私钥支持文件路径或 PEM 内容 |
 | `DB_<名称>_SSH_PASSPHRASE` | 私钥口令 |
-| `DB_<名称>_SSH_HOST_FINGERPRINT` | 可选，`SHA256:...` 或 hex，不匹配拒绝连接 |
+| `DB_<名称>_SSH_HOST_FINGERPRINT` | 可选，`SHA256:...` 或 hex；省略时使用 `~/.ssh/known_hosts`，未知主机拒绝连接 |
 
 ## 工具
 
@@ -162,19 +162,19 @@ npx -y @yuanwangshijie/db-mcp doctor
 | `db_list_tables` | `connection` | 可选 `schema`/`pattern`，返回表/视图及行数估算 |
 | `db_describe_table` | `connection`, `table` | 列、主键、索引、外键；可选 `schema` |
 | `db_redis_scan` | `connection` | `SCAN` 分页遍历键；可选 `match`/`type`/`cursor`/`count` |
-| `db_redis_command` | `connection`, `command` | 单条 Redis 命令；只读模式按白名单限制，可写模式自动允许全部命令 |
+| `db_redis_command` | `connection`, `command` | 单条 Redis 命令；只读模式按白名单限制；`KEYS`、`HGETALL`、大范围读取等需显式传 `allowDangerous=true` |
 
 ### 写操作（`DB_ALLOW_WRITE=true` 时追加，自动允许）
 
 | 工具 | 必填参数 | 说明 |
 |---|---|---|
-| `db_execute` | `connection`, `sql` | 写 SQL：单条或多语句、DDL/DML/RETURNING；可选 `params` |
-| `db_transaction` | `connection`, `statements` | `[{sql, params?}]` 单事务执行，失败自动回滚 |
+| `db_execute` | `connection`, `sql` | 写 SQL：单条或多语句、DDL/DML/RETURNING；可选 `params`、`timeoutMs` |
+| `db_transaction` | `connection`, `statements` | `[{sql, params?}]` 单事务执行，失败自动回滚；可选 `timeoutMs` |
 | `db_redis_batch` | `connection`, `commands` | `[[cmd, ...args], ...]` 走 `MULTI/EXEC` 原子执行 |
 
 ## 说明
 
-- 只读模式：写工具不注册；`db_query` 关键字校验 + 数据库只读事务（pg `BEGIN READ ONLY` / mysql `START TRANSACTION READ ONLY`）；Redis 仅允许只读白名单命令（`PING` `GET` `HGETALL` `LRANGE` `SCAN` `INFO` `KEYS` `CONFIG GET` 等）。
+- 只读模式：写工具不注册；`db_query` 关键字校验 + 数据库只读事务（pg `BEGIN READ ONLY` / mysql `START TRANSACTION READ ONLY`），并禁止已知会修改会话状态或服务器文件的函数；Redis 仅允许只读白名单命令，高风险的大范围读取需传 `allowDangerous=true`。
 - 可写模式：管理员级别，注册写工具并放开 SQL / Redis 全部能力（`SUBSCRIBE` `MONITOR` 等阻塞命令始终拒绝），自动允许所有写操作。
 - `params` 透传驱动占位符（pg `$1`、mysql `?`），不做 SQL 拼接。
 - 不要把真实的 `mcp.json` / 环境变量配置提交到 git 或发到聊天里；优先给数据库单独建只读账号，确实需要写权限时再配置可写账号；生产库建议只读排查。

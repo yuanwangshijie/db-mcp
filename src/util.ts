@@ -157,13 +157,21 @@ const READONLY_KEYWORDS = new Set(["SELECT", "WITH", "SHOW", "EXPLAIN", "DESCRIB
 export type ReadonlyKind = "cursor" | "direct";
 
 // 校验只读语句并返回执行方式；不满足只读约束时抛出错误
-export function checkReadonlySql(sql: string): ReadonlyKind {
+export function checkReadonlySql(sql: string, allowSessionSideEffects = false): ReadonlyKind {
   const statements = splitSqlStatements(sql);
   if (statements.length === 0) throw new Error("SQL 不能为空");
   if (statements.length > 1) throw new Error("只读查询不支持多语句；需要执行多条语句请使用 db_execute（需开启可写）");
   const keyword = firstKeyword(statements[0]);
   if (!READONLY_KEYWORDS.has(keyword)) {
     throw new Error(`只读模式不允许 ${keyword || "该"} 语句；仅允许 SELECT / WITH / SHOW / EXPLAIN / DESCRIBE`);
+  }
+  if (
+    !allowSessionSideEffects &&
+    /\b(?:pg_(?:try_)?advisory_(?:xact_)?lock|pg_advisory_(?:xact_)?unlock(?:_all)?|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|dblink(?:_exec)?|lo_(?:import|export)|get_lock|release_lock|release_all_locks|is_free_lock|is_used_lock)\s*\(|\binto\s+(?:outfile|dumpfile)\b/i.test(
+      statements[0],
+    )
+  ) {
+    throw new Error("只读查询默认禁止执行具有会话副作用或写服务器文件的函数；可改用受控的 db_execute（需开启可写模式）");
   }
   if (keyword === "SELECT" || keyword === "WITH" || keyword === "VALUES" || keyword === "TABLE") return "cursor";
   return "direct";

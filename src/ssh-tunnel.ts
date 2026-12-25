@@ -1,5 +1,7 @@
 import net from "node:net";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import ssh2 from "ssh2";
@@ -12,6 +14,42 @@ function normalizeFingerprint(value: string): string {
   const trimmed = value.trim().replace(/^SHA256:/i, "");
   if (/^[0-9a-f]{64}$/i.test(trimmed)) return trimmed.toLowerCase();
   return Buffer.from(trimmed, "base64").toString("hex").toLowerCase();
+}
+
+function knownHostPatternMatches(pattern: string, value: string): boolean {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+function knownHostEntryMatches(pattern: string, value: string): boolean {
+  if (!pattern.startsWith("|1|")) return knownHostPatternMatches(pattern, value);
+  const [, , saltRaw, hashRaw] = pattern.split("|");
+  if (!saltRaw || !hashRaw) return false;
+  const actual = createHmac("sha1", Buffer.from(saltRaw, "base64")).update(value).digest();
+  return actual.equals(Buffer.from(hashRaw, "base64"));
+}
+
+function loadKnownHostHashes(host: string, port: number): { allowed: Set<string>; revoked: Set<string> } {
+  const target = port === 22 ? host : `[${host}]:${port}`;
+  const allowed = new Set<string>();
+  const revoked = new Set<string>();
+  const content = readFileSync(path.join(os.homedir(), ".ssh", "known_hosts"), "utf8");
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const fields = trimmed.split(/\s+/);
+    const marker = fields[0]?.startsWith("@") ? fields.shift() : undefined;
+    if (!fields[0] || !fields[1] || !fields[2]) continue;
+    const patterns = fields[0].split(",");
+    if (patterns.some((item) => item.startsWith("!") && knownHostEntryMatches(item.slice(1), target))) continue;
+    if (!patterns.some((item) => !item.startsWith("!") && knownHostEntryMatches(item, target))) continue;
+    const parsed = ssh2.utils.parseKey(`${fields[1]} ${fields[2]}`);
+    if (!parsed || parsed instanceof Error || typeof parsed === "string" || Array.isArray(parsed)) continue;
+    const hash = createHash("sha256").update(parsed.getPublicSSH()).digest("hex");
+    if (marker === "@revoked") revoked.add(hash);
+    else if (marker !== "@cert-authority") allowed.add(hash);
+  }
+  return { allowed, revoked };
 }
 
 async function resolvePrivateKey(raw: string): Promise<string> {
@@ -137,6 +175,28 @@ export class Endpoint {
           );
           return false;
         };
+      } else {
+        cfg.hostHash = "sha256";
+        try {
+          const known = loadKnownHostHashes(sshCfg.host, sshCfg.port);
+          cfg.hostVerifier = (hashedKey: string) => {
+            const actual = normalizeFingerprint(hashedKey);
+            if (known.revoked.has(actual)) {
+              handshakeError = new Error(`SSH 主机密钥已被 known_hosts 标记为撤销：${sshCfg.host}`);
+              return false;
+            }
+            if (known.allowed.has(actual)) return true;
+            handshakeError = new Error(
+              `SSH 主机 ${sshCfg.host}:${sshCfg.port} 不在 known_hosts 中或密钥已变化；请更新 known_hosts 或配置主机指纹`,
+            );
+            return false;
+          };
+        } catch (error) {
+          handshakeError = new Error(
+            `无法读取 known_hosts 校验 SSH 主机密钥：${error instanceof Error ? error.message : String(error)}`,
+          );
+          cfg.hostVerifier = () => false;
+        }
       }
 
       return await new Promise<SshConn>((resolve, reject) => {

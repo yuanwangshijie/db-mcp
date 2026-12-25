@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Config } from "../config.js";
-import { isBlockedRedisCommand, isReadonlyRedisCommand } from "../db/redis.js";
+import { isBlockedRedisCommand, isDangerousRedisReadCommand, isReadonlyRedisCommand } from "../db/redis.js";
 import type { Registry } from "../registry.js";
 import { errorMessage, fitJson, text } from "../util.js";
 import { connectionParam } from "./read.js";
@@ -50,10 +50,14 @@ export function registerRedisTools(server: McpServer, registry: Registry, cfg: C
         connection: connectionParam,
         command: z.string().min(1).describe("Redis 命令名，如 GET / HGETALL / SET"),
         args: z.array(z.union([z.string(), z.number()])).optional().describe("命令参数列表"),
+        allowDangerous: z
+          .boolean()
+          .optional()
+          .describe("显式允许 KEYS、HGETALL、大范围读取等可能阻塞或返回大量数据的命令"),
       },
       annotations: { destructiveHint: true },
     },
-    async ({ connection, command, args }) => {
+    async ({ connection, command, args, allowDangerous }) => {
       try {
         const target = registry.resolveRedis(connection, "db_redis_command");
         const argList = (args ?? []).map((item) => String(item));
@@ -64,6 +68,11 @@ export function registerRedisTools(server: McpServer, registry: Registry, cfg: C
           return text(`命令 ${head.toUpperCase()} 会阻塞连接或持续推送数据，已禁止执行`);
         }
         const effectiveArgs = [...parts.slice(1), ...argList];
+        if (isDangerousRedisReadCommand(head, effectiveArgs) && allowDangerous !== true) {
+          return text(
+            `命令 ${head.toUpperCase()} 可能阻塞 Redis 或返回大量数据；请缩小范围或改用 SCAN/HSCAN/SSCAN。确认执行时传 allowDangerous=true`,
+          );
+        }
         const readonly = isReadonlyRedisCommand(head, effectiveArgs);
         if (!cfg.allowWrite) {
           if (!readonly) {

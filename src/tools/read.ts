@@ -83,7 +83,7 @@ export function registerReadTools(server: McpServer, registry: Registry, cfg: Co
     async ({ connection, sql, params, maxRows, timeoutMs }) => {
       try {
         const target = registry.resolveSql(connection, "db_query");
-        const kind = checkReadonlySql(sql);
+        const kind = checkReadonlySql(sql, cfg.allowWrite);
         const limit = maxRows ?? cfg.maxRows;
         const result = await target.client.query(sql, { params, maxRows: limit, timeoutMs, kind });
         const payload = fitRows(
@@ -121,7 +121,7 @@ export function registerReadTools(server: McpServer, registry: Registry, cfg: Co
     async ({ connection, sql, analyze, params }) => {
       try {
         const target = registry.resolveSql(connection, "db_explain");
-        checkReadonlySql(sql);
+        checkReadonlySql(sql, cfg.allowWrite);
         const trimmed = sql.trim().replace(/;+\s*$/, "");
         const explainSql = `EXPLAIN${analyze ? " ANALYZE" : ""} ${trimmed}`;
         const result = await target.client.query(explainSql, { params, maxRows: cfg.maxRows, kind: "direct" });

@@ -51,7 +51,7 @@ export class PostgresClient implements SqlClient {
         user: this.entry.username,
         password: this.entry.password,
         database: this.entry.database,
-        ssl: this.entry.ssl ? { rejectUnauthorized: false } : undefined,
+        ssl: this.entry.ssl ? { rejectUnauthorized: true, ca: this.entry.sslCa } : undefined,
         max: this.entry.poolMax,
         connectionTimeoutMillis: this.entry.timeoutMs,
         idleTimeoutMillis: 30000,
@@ -159,10 +159,19 @@ export class PostgresClient implements SqlClient {
     return out;
   }
 
-  async execute(sql: string, params?: unknown[], maxRows = this.cfg.maxRows): Promise<ExecuteResult> {
+  async execute(
+    sql: string,
+    params?: unknown[],
+    maxRows = this.cfg.maxRows,
+    timeoutMs = this.entry.timeoutMs,
+  ): Promise<ExecuteResult> {
     const pool = await this.getPool();
     const client = await pool.connect();
+    let releaseError: Error | undefined;
     try {
+      const timeout = Math.max(1, Math.floor(timeoutMs));
+      await client.query(`SET statement_timeout = ${timeout}`);
+      await client.query(`SET lock_timeout = ${timeout}`);
       const hasParams = Boolean(params && params.length > 0);
       const count = splitSqlStatements(sql).length;
       if (hasParams) {
@@ -173,8 +182,18 @@ export class PostgresClient implements SqlClient {
       const result = await client.query(sql);
       const list = Array.isArray(result) ? result : [result];
       return { results: list.map((item, index) => this.mapResult(item, index, maxRows)) };
+    } catch (error) {
+      releaseError = error instanceof Error ? error : new Error(String(error));
+      throw error;
     } finally {
-      client.release();
+      try {
+        await client.query("ROLLBACK");
+        await client.query("RESET statement_timeout");
+        await client.query("RESET lock_timeout");
+      } catch (error) {
+        releaseError ??= error instanceof Error ? error : new Error(String(error));
+      }
+      client.release(releaseError);
     }
   }
 
@@ -183,9 +202,11 @@ export class PostgresClient implements SqlClient {
     const client = await pool.connect();
     const started = Date.now();
     const results: StatementResult[] = [];
+    const effectiveTimeout = Math.max(1, Math.floor(timeoutMs ?? this.entry.timeoutMs));
     try {
       await client.query("BEGIN");
-      if (timeoutMs) await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}`);
+      await client.query(`SET LOCAL statement_timeout = ${effectiveTimeout}`);
+      await client.query(`SET LOCAL lock_timeout = ${effectiveTimeout}`);
       for (let i = 0; i < statements.length; i++) {
         const stmt = statements[i];
         const result = await client.query(stmt.sql, stmt.params ?? []);

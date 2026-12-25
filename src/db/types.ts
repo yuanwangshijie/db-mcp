@@ -60,7 +60,7 @@ export interface SqlClient {
     sql: string,
     opts: { params?: unknown[]; maxRows: number; timeoutMs?: number; kind: ReadonlyKind },
   ): Promise<QueryResult>;
-  execute(sql: string, params?: unknown[], maxRows?: number): Promise<ExecuteResult>;
+  execute(sql: string, params?: unknown[], maxRows?: number, timeoutMs?: number): Promise<ExecuteResult>;
   transaction(statements: Statement[], timeoutMs?: number): Promise<TransactionResult>;
   listDatabases(): Promise<string[]>;
   listSchemas(): Promise<string[]>;
